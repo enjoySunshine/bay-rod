@@ -1,0 +1,9 @@
+*~
+*#
+node_modules/*
+!node_modules/poly-decomp/
+.DS_Store
+*.sublime-project
+*.sublime-workspace
+.env
+.env.*
