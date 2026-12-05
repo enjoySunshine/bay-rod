@@ -375,9 +375,13 @@ Narrowphase.prototype.convexLine = function(
  * @param  {Boolean}    justTest
  * @return {number}
  */
+// A Line is a zero-thickness segment. Colliding it with a box is done by
+// treating the rod as a hairline rectangle (full rod length, tiny skin
+// thickness) and reusing the convex/convex manifold and contact generation.
+var lineBoxRod = new Box({ width: 1, height: 1 });
+var lineBoxSkin = 1e-3;
 Narrowphase.prototype[Shape.LINE | Shape.BOX] =
 Narrowphase.prototype.lineBox = function(
-    /*
     lineBody,
     lineShape,
     lineOffset,
@@ -387,9 +391,31 @@ Narrowphase.prototype.lineBox = function(
     boxOffset,
     boxAngle,
     justTest
-    */
 ){
-    return 0;
+    var halfLength = lineShape.length * 0.5;
+    var halfSkin = lineBoxSkin * 0.5;
+    var rodVerts = lineBoxRod.vertices;
+
+    // Rewrite the hairline rod rectangle in its own local frame:
+    // [-length/2, -skin/2] ... [length/2, skin/2] (CCW winding).
+    vec2.set(rodVerts[0], -halfLength, -halfSkin);
+    vec2.set(rodVerts[1],  halfLength, -halfSkin);
+    vec2.set(rodVerts[2],  halfLength,  halfSkin);
+    vec2.set(rodVerts[3], -halfLength,  halfSkin);
+    lineBoxRod.updateNormals();
+    lineBoxRod.updateBoundingRadius();
+
+    return this.convexConvex(
+        lineBody,
+        lineBoxRod,
+        lineOffset,
+        lineAngle,
+        boxBody,
+        boxShape,
+        boxOffset,
+        boxAngle,
+        justTest
+    );
 };
 
 function setConvexToCapsuleShapeMiddle(convexShape, capsuleShape){
@@ -593,7 +619,9 @@ Narrowphase.prototype.capsuleCapsule = function(bi,si,xi,ai, bj,sj,xj,aj, justTe
 };
 
 /**
- * Line/line narrowphase
+ * Line/line narrowphase. Both lines are finite zero-thickness segments along
+ * their local x axes. They overlap when the two segments intersect (cross or
+ * touch end-to-end); parallel, non-coincident rods never meet.
  * @method lineLine
  * @param  {Body}       bodyA
  * @param  {Line}       shapeA
@@ -603,11 +631,19 @@ Narrowphase.prototype.capsuleCapsule = function(bi,si,xi,ai, bj,sj,xj,aj, justTe
  * @param  {Line}       shapeB
  * @param  {Array}      positionB
  * @param  {Number}     angleB
+ * @param  {Boolean}    justTest
  * @return {number}
  */
+var lineLine_a0 = createVec2(),
+    lineLine_a1 = createVec2(),
+    lineLine_b0 = createVec2(),
+    lineLine_b1 = createVec2(),
+    lineLine_hit = createVec2(),
+    lineLine_normal = createVec2();
+
 Narrowphase.prototype[Shape.LINE] =
 Narrowphase.prototype.lineLine = function(
-   /* bodyA,
+    bodyA,
     shapeA,
     positionA,
     angleA,
@@ -615,9 +651,58 @@ Narrowphase.prototype.lineLine = function(
     shapeB,
     positionB,
     angleB,
-    justTest*/
+    justTest
 ){
-    return 0;
+    var halfLengthA = shapeA.length * 0.5;
+    var halfLengthB = shapeB.length * 0.5;
+
+    // World-space endpoints of segment A
+    vec2.set(lineLine_a0, -halfLengthA, 0);
+    vec2.set(lineLine_a1,  halfLengthA, 0);
+    vec2.toGlobalFrame(lineLine_a0, lineLine_a0, positionA, angleA);
+    vec2.toGlobalFrame(lineLine_a1, lineLine_a1, positionA, angleA);
+
+    // World-space endpoints of segment B
+    vec2.set(lineLine_b0, -halfLengthB, 0);
+    vec2.set(lineLine_b1,  halfLengthB, 0);
+    vec2.toGlobalFrame(lineLine_b0, lineLine_b0, positionB, angleB);
+    vec2.toGlobalFrame(lineLine_b1, lineLine_b1, positionB, angleB);
+
+    // The helper returns the intersection fraction along segment B (b0 -> b1).
+    var fraction = vec2.getLineSegmentsIntersectionFraction(
+        lineLine_a0, lineLine_a1, lineLine_b0, lineLine_b1
+    );
+    if(fraction < 0){
+        return 0;
+    }
+
+    if(justTest){
+        return 1;
+    }
+
+    // Intersection point in world space
+    vec2.subtract(lineLine_hit, lineLine_b1, lineLine_b0);
+    vec2.scale(lineLine_hit, lineLine_hit, fraction);
+    vec2.add(lineLine_hit, lineLine_hit, lineLine_b0);
+
+    var c = this.createContactEquation(bodyA, bodyB, shapeA, shapeB);
+
+    // The crossing has no unique normal; use the canonical +Y normal of rod A
+    // rotated into world space (the same side convention as the ray cast).
+    vec2.rotate(lineLine_normal, yAxis, angleA);
+    vec2.copy(c.normalA, lineLine_normal);
+
+    // Vectors from each body center of mass to the crossing point
+    vec2.subtract(c.contactPointA, lineLine_hit, bodyA.position);
+    vec2.subtract(c.contactPointB, lineLine_hit, bodyB.position);
+
+    this.contactEquations.push(c);
+
+    if(this.enableFriction){
+        this.frictionEquations.push(this.createFrictionFromContact(c));
+    }
+
+    return 1;
 };
 
 /**

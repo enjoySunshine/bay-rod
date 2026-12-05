@@ -87,6 +87,15 @@ Line.prototype.raycast = function(result, ray, position, angle){
     if(fraction >= 0){
         var normal = raycast_normal;
         vec2.rotate(normal, raycast_unit_y, angle);
+
+        // A line has no intrinsic front or back. The reported normal must face
+        // the side the ray was cast from, i.e. point back toward the ray origin
+        // (opposite to the ray direction). Flip the canonical +Y normal when it
+        // points along the ray instead of against it.
+        if(vec2.dot(normal, ray.direction) > 0){
+            vec2.negate(normal, normal);
+        }
+
         ray.reportIntersection(result, fraction, normal, -1);
     }
 };

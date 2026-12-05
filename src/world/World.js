@@ -1216,6 +1216,19 @@ World.prototype.hitTest = function(worldPoint, bodies, precision){
 
                 if(shape.type === Shape.PARTICLE && vec2.squaredDistance(shapeWorldPosition, worldPoint) < precision * precision){
                     result.push(body);
+                } else if(shape.type === Shape.LINE){
+                    // A line rod is infinitesimally thin, so the precision is a
+                    // picking tolerance: the point counts when its distance to the
+                    // finite segment (endpoints included) is at most the precision.
+                    var halfLineLength = shape.length * 0.5;
+                    var localX = shapeLocalPoint[0];
+                    var closestX = localX < -halfLineLength ? -halfLineLength
+                                 : (localX > halfLineLength ? halfLineLength : localX);
+                    var lineDx = localX - closestX;
+                    var lineDy = shapeLocalPoint[1];
+                    if(lineDx * lineDx + lineDy * lineDy <= precision * precision){
+                        result.push(body);
+                    }
                 }
             }
         }
